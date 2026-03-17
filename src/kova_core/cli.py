@@ -1,0 +1,280 @@
+"""Kova CLI — AI-powered security scanning pipeline.
+
+Usage:
+    kova scan [PATH] [OPTIONS]
+    kova providers              # List supported LLM providers
+    kova scanners               # List available scanners
+    kova formats                # List output formats
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import sys
+from datetime import datetime
+from pathlib import Path
+from typing import Optional
+
+import typer
+from rich.console import Console
+from rich.logging import RichHandler
+
+app = typer.Typer(
+    name="kova",
+    help="AI-powered multi-agent application security scanner",
+    no_args_is_help=True,
+)
+console = Console()
+
+
+def setup_logging(verbose: bool = False, quiet: bool = False) -> None:
+    level = logging.DEBUG if verbose else logging.WARNING if quiet else logging.INFO
+    logging.basicConfig(
+        level=level,
+        format="%(message)s",
+        handlers=[RichHandler(console=console, show_path=False, show_time=False)],
+    )
+    # Suppress noisy libraries
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("litellm").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
+
+
+@app.command()
+def scan(
+    path: str = typer.Argument(".", help="Path to scan (directory or file)"),
+    format: Optional[str] = typer.Option(None, "--format", "-f", help="Output formats (comma-separated): table,json,sarif,csv,yaml,markdown,junit,html,github"),
+    output: Optional[str] = typer.Option(None, "--output", "-o", help="Output directory for file formats"),
+    severity: Optional[str] = typer.Option(None, "--severity", "-s", help="Minimum severity threshold: critical,high,medium,low,info"),
+    provider: Optional[str] = typer.Option(None, "--provider", "-p", help="LLM provider: anthropic,openai,gemini,bedrock,vertex_ai,ollama"),
+    model: Optional[str] = typer.Option(None, "--model", "-m", help="LLM model name"),
+    offline: bool = typer.Option(False, "--offline", help="Disable cloud LLM calls"),
+    changed_only: bool = typer.Option(False, "--changed-only", help="Only scan changed files (requires git)"),
+    no_triage: bool = typer.Option(False, "--no-triage", help="Skip LLM-based triage"),
+    no_fix: bool = typer.Option(False, "--no-fix", help="Skip fix generation"),
+    config_file: Optional[str] = typer.Option(None, "--config", "-c", help="Config file path"),
+    env_file: Optional[str] = typer.Option(None, "--env-file", "-e", help="Path to .env file"),
+    verbose: bool = typer.Option(False, "--verbose", "-v", help="Verbose output"),
+    quiet: bool = typer.Option(False, "--quiet", "-q", help="Minimal output"),
+    no_color: bool = typer.Option(False, "--no-color", help="Disable colored output"),
+) -> None:
+    """Run a security scan on the target path."""
+    setup_logging(verbose, quiet)
+
+    from kova_core.config.loader import KovaConfig, load_config, LLMConfig, Severity as SevEnum
+    from kova_core.orchestrator import Orchestrator
+    from kova_formatters.base_formatter import OutputOptions
+
+    # Build CLI overrides — only include values explicitly passed by the user
+    # so that .env / config file values are not silently overridden by defaults
+    overrides: dict = {
+        "target": path,
+        "changed_only": changed_only,
+        "verbose": verbose,
+        "quiet": quiet,
+        "no_color": no_color,
+    }
+    if format is not None:
+        overrides["formats"] = [f.strip() for f in format.split(",")]
+    if severity is not None:
+        overrides["severity_threshold"] = severity
+
+    if provider:
+        overrides.setdefault("llm", {})["provider"] = provider
+    if model:
+        overrides.setdefault("llm", {})["model"] = model
+    if offline:
+        overrides.setdefault("llm", {})["offline_mode"] = True
+    if no_triage:
+        overrides["enable_triage_agent"] = False
+    if no_fix:
+        overrides["enable_fix_agent"] = False
+    if output:
+        overrides["output_dir"] = output
+
+    # Load config
+    try:
+        config = load_config(config_path=config_file, cli_overrides=overrides, env_file=env_file)
+    except Exception as e:
+        console.print(f"[red]Configuration error:[/red] {e}")
+        raise typer.Exit(1)
+
+    # Resolve target path
+    target = Path(path).resolve()
+    if not target.exists():
+        console.print(f"[red]Target path not found:[/red] {path}")
+        raise typer.Exit(1)
+
+    # Show scan info
+    if not quiet:
+        console.print()
+        console.print("[bold]🔒 Kova[/bold]", justify="center")
+        console.print(f"Scanning: [cyan]{target}[/cyan]")
+        console.print(f"Provider: [cyan]{config.llm.provider}/{config.llm.model}[/cyan]")
+        if config.llm.offline_mode:
+            console.print("[yellow]⚡ Offline mode — using heuristics only[/yellow]")
+        console.print()
+
+    # Run scan
+    orchestrator = Orchestrator(config)
+
+    try:
+        result = asyncio.run(orchestrator.run(str(target)))
+    except KeyboardInterrupt:
+        console.print("\n[yellow]Scan interrupted[/yellow]")
+        raise typer.Exit(130)
+    except Exception as e:
+        console.print(f"\n[red]Scan failed:[/red] {e}")
+        if verbose:
+            import traceback
+            traceback.print_exc()
+        raise typer.Exit(1)
+
+    # Print errors and warnings
+    for warning in result.warnings:
+        if not quiet:
+            console.print(f"[yellow]⚠ {warning}[/yellow]")
+
+    for error in result.errors:
+        console.print(f"[red]✗ {error}[/red]")
+
+    # Format and output results
+    formats = config.formats
+    options = OutputOptions(
+        verbose=verbose,
+        no_color=no_color,
+    )
+
+    outputs = orchestrator.format_output(result, formats, options)
+
+    for fmt_name, content in outputs.items():
+        formatter = orchestrator.plugin_loader.get_formatter(fmt_name)
+        if not formatter:
+            continue
+
+        ext = formatter.file_extension()
+        if ext is None or fmt_name == "table":
+            # Print to stdout
+            print(content)
+        elif ext:
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            filename = f"kova-results_{timestamp}{ext}"
+            base_dir = Path(config.output_dir) if config.output_dir else Path("scanning_reports")
+            out_dir = base_dir
+            out_dir.mkdir(parents=True, exist_ok=True)
+            out_path = out_dir / filename
+            out_path.write_text(content)
+            if not quiet:
+                console.print(f"[green]✓[/green] Written: {out_path}")
+
+    # Exit code based on findings
+    actionable = result.actionable_findings()
+    threshold = SevEnum.from_string(severity) if severity is not None else config.severity_threshold
+    blocking = result.findings_above_threshold(threshold)
+    blocking_actionable = [f for f in blocking if f.is_actionable()]
+
+    if result.errors:
+        raise typer.Exit(2)
+    elif blocking_actionable:
+        if not quiet:
+            console.print(
+                f"\n[red]✗ {len(blocking_actionable)} findings at or above "
+                f"{severity} severity[/red]"
+            )
+        raise typer.Exit(1)
+    else:
+        if not quiet:
+            console.print(f"\n[green]✓ No blocking findings[/green]")
+
+
+@app.command()
+def providers() -> None:
+    """List supported LLM providers and their configuration."""
+    from rich.table import Table
+
+    table = Table(title="Supported LLM Providers", show_lines=True)
+    table.add_column("Provider", style="cyan")
+    table.add_column("Config Value", style="green")
+    table.add_column("Default Model")
+    table.add_column("API Key Env Var")
+    table.add_column("Notes")
+
+    data = [
+        ("Anthropic Claude", "anthropic", "claude-sonnet-4-20250514", "ANTHROPIC_API_KEY", "Best code reasoning, recommended"),
+        ("OpenAI ChatGPT", "openai", "gpt-4o", "OPENAI_API_KEY", "Strong general purpose"),
+        ("Google Gemini", "gemini", "gemini-2.5-pro", "GEMINI_API_KEY", "Good multimodal support"),
+        ("AWS Bedrock", "bedrock", "anthropic.claude-3-sonnet-*", "AWS_ACCESS_KEY_ID", "Uses AWS IAM auth"),
+        ("GCP Vertex AI", "vertex_ai", "gemini-2.5-pro", "GOOGLE_APPLICATION_CREDENTIALS", "Uses GCP service account"),
+        ("Azure OpenAI", "azure", "gpt-4o", "AZURE_API_KEY", "Requires deployment name"),
+        ("Ollama (Local)", "ollama", "deepseek-coder-v2", "(none)", "Free, private, offline"),
+    ]
+    for row in data:
+        table.add_row(*row)
+
+    console.print(table)
+    console.print("\n[dim]Configure via .kova.toml, env vars, or CLI flags.[/dim]")
+    console.print("[dim]Example: kova scan . --provider gemini --model gemini-2.5-pro[/dim]\n")
+
+
+@app.command()
+def scanners() -> None:
+    """List available security scanners."""
+    from kova_core.plugin_loader import PluginLoader
+    from rich.table import Table
+
+    loader = PluginLoader()
+    loader.discover()
+    all_scanners = loader.get_scanners()
+
+    table = Table(title="Available Scanners", show_lines=True)
+    table.add_column("Name", style="cyan")
+    table.add_column("Languages")
+    table.add_column("Categories")
+    table.add_column("Status")
+
+    for name, scanner in sorted(all_scanners.items()):
+        langs = ", ".join(scanner.supported_languages()[:5])
+        if len(scanner.supported_languages()) > 5:
+            langs += f" (+{len(scanner.supported_languages()) - 5} more)"
+        cats = ", ".join(c.value for c in scanner.supported_categories())
+        status = scanner.install_check()
+        status_str = "[green]✓ installed[/green]" if status.value == "installed" else "[red]✗ not found[/red]"
+        table.add_row(name, langs, cats, status_str)
+
+    console.print(table)
+
+
+@app.command()
+def formats() -> None:
+    """List available output formats."""
+    from kova_core.plugin_loader import PluginLoader
+    from rich.table import Table
+
+    loader = PluginLoader()
+    loader.discover()
+    all_formatters = loader.get_formatters()
+
+    table = Table(title="Available Output Formats", show_lines=True)
+    table.add_column("Name", style="cyan")
+    table.add_column("Extension")
+    table.add_column("Streaming")
+
+    for name, fmt in sorted(all_formatters.items()):
+        ext = fmt.file_extension() or "(stdout)"
+        streaming = "✓" if fmt.supports_streaming() else ""
+        table.add_row(name, ext, streaming)
+
+    console.print(table)
+    console.print("\n[dim]Use multiple: kova scan . --format sarif,json,table[/dim]\n")
+
+
+@app.command()
+def version() -> None:
+    """Show version information."""
+    console.print("[bold]kova[/bold] v0.1.0")
+
+
+if __name__ == "__main__":
+    app()

@@ -1,0 +1,103 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[project]
+name = "kova-security"
+version = "0.1.0"
+description = "AI-powered multi-agent application security pipeline"
+readme = "README.md"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.11"
+authors = [
+    { name = "AppSec Agent Contributors" },
+]
+keywords = ["security", "kova", "sast", "sca", "vulnerability", "ai"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+    "Topic :: Software Development :: Quality Assurance",
+]
+dependencies = [
+    "typer>=0.12.0,<1.0",
+    "click>=8.2.0,<9.0",
+    "rich>=13.7.0,<14.0",
+    "pydantic>=2.5.0,<3.0",
+    "pydantic-settings>=2.1.0,<3.0",
+    "litellm>=1.60.0,<2.0",
+    "pluggy>=1.3.0,<2.0",
+    "aiofiles>=23.2.0,<25.0",
+    "gitpython>=3.1.40,<4.0",
+    "toml>=0.10.2,<1.0",
+    "jinja2>=3.1.2,<4.0",
+    "tenacity>=8.2.0,<10.0",
+    "httpx>=0.27.0,<1.0",
+    "pyyaml>=6.0.1,<7.0",
+    "python-dotenv>=1.0.0,<2.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+    "pytest-cov>=4.1.0",
+    "ruff>=0.4.0",
+    "mypy>=1.8.0",
+    "hypothesis>=6.92.0",
+]
+all-scanners = [
+    "semgrep>=1.50.0",
+]
+
+[project.scripts]
+kova = "kova_core.cli:app"
+
+[project.entry-points."kova.scanners"]
+semgrep = "kova_scanners.semgrep.plugin:SemgrepScanner"
+trivy = "kova_scanners.trivy.plugin:TrivyScanner"
+osv = "kova_scanners.osv_scanner.plugin:OSVScanner"
+gitleaks = "kova_scanners.gitleaks.plugin:GitleaksScanner"
+bandit = "kova_scanners.bandit.plugin:BanditScanner"
+checkov = "kova_scanners.checkov.plugin:CheckovScanner"
+trufflehog = "kova_scanners.trufflehog.plugin:TruffleHogScanner"
+kics = "kova_scanners.kics.plugin:KICSScanner"
+grype = "kova_scanners.grype.plugin:GrypeScanner"
+syft = "kova_scanners.syft.plugin:SyftScanner"
+gosec = "kova_scanners.gosec.plugin:GosecScanner"
+spotbugs = "kova_scanners.spotbugs.plugin:SpotBugsScanner"
+nodejsscan = "kova_scanners.nodejsscan.plugin:NodeJsScanScanner"
+
+[project.entry-points."kova.formatters"]
+sarif = "kova_formatters.sarif:SarifFormatter"
+json = "kova_formatters.json_fmt:JsonFormatter"
+csv = "kova_formatters.csv_fmt:CsvFormatter"
+yaml = "kova_formatters.yaml_fmt:YamlFormatter"
+table = "kova_formatters.table:TableFormatter"
+markdown = "kova_formatters.markdown:MarkdownFormatter"
+junit = "kova_formatters.junit_xml:JunitFormatter"
+html = "kova_formatters.html_report:HtmlReportFormatter"
+github = "kova_formatters.github_annotations:GitHubAnnotationFormatter"
+defectdojo = "kova_formatters.defectdojo:DefectDojoFormatter"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W", "UP", "S", "B", "A", "C4", "PT"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_return_any = true
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]

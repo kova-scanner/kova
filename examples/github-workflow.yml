@@ -1,0 +1,74 @@
+# ─────────────────────────────────────────────────────────────
+# Example: Add Kova security scanning to your GitHub project
+# Copy this file to .github/workflows/security.yml
+# ─────────────────────────────────────────────────────────────
+name: Security Scan
+
+on:
+  pull_request:
+    branches: [main, develop, master]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 6 * * 1'  # Weekly Monday 6am UTC
+
+permissions:
+  contents: read
+  pull-requests: write
+  checks: write
+  security-events: write
+
+jobs:
+  kova-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # Full history for git blame
+
+      # ── Option A: Use the Kova GitHub Action (recommended) ──
+      # - uses: kova-security/kova@v1
+      #   with:
+      #     format: sarif,github,table
+      #     severity-threshold: medium
+      #     provider: anthropic
+      #   env:
+      #     ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+
+      # ── Option B: Manual install (more control) ──
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Kova + scanners
+        run: |
+          pip install kova-security semgrep bandit
+          # Optional: install additional scanners
+          # curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin
+
+      - name: Run Kova
+        run: |
+          kova scan . \
+            --format sarif,github,table \
+            --severity medium \
+            --provider anthropic \
+            --output ./kova-reports/
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Or use other providers:
+          # OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          # GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+
+      - name: Upload SARIF to GitHub Security
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: kova-reports/kova-results.sarif.json
+
+      - name: Upload reports as artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kova-security-report
+          path: kova-reports/
