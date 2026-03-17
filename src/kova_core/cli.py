@@ -140,7 +140,14 @@ def scan(
     for error in result.errors:
         console.print(f"[red]✗ {error}[/red]")
 
-    # Format and output results
+    # ── Always persist all findings (with FP status) ──────────────────────
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    out_dir = Path(config.output_dir) if config.output_dir else Path("scanning_reports")
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    _save_all_findings_json(result, out_dir, timestamp, quiet)
+
+    # ── Format and output results ──────────────────────────────────────────
     formats = config.formats
     options = OutputOptions(
         verbose=verbose,
@@ -155,15 +162,22 @@ def scan(
             continue
 
         ext = formatter.file_extension()
-        if ext is None or fmt_name == "table":
-            # Print to stdout
+
+        if config.output_dir:
+            # output_dir is explicitly configured — save every format to a file
+            save_ext = ext if ext else (".txt" if fmt_name == "table" else ".out")
+            filename = f"kova-results_{timestamp}{save_ext}"
+            out_path = out_dir / filename
+            out_path.write_text(content)
+            if not quiet:
+                console.print(f"[green]✓[/green] Written: {out_path}")
+            if fmt_name == "table":
+                print(content)          # also echo to stdout for visibility
+        elif ext is None or fmt_name == "table":
+            # No output_dir — stream to stdout
             print(content)
-        elif ext:
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        else:
             filename = f"kova-results_{timestamp}{ext}"
-            base_dir = Path(config.output_dir) if config.output_dir else Path("scanning_reports")
-            out_dir = base_dir
-            out_dir.mkdir(parents=True, exist_ok=True)
             out_path = out_dir / filename
             out_path.write_text(content)
             if not quiet:
@@ -274,6 +288,51 @@ def formats() -> None:
 def version() -> None:
     """Show version information."""
     console.print("[bold]kova[/bold] v0.1.0")
+
+
+def _save_all_findings_json(result, out_dir: Path, timestamp: str, quiet: bool) -> None:
+    """Always write a full findings JSON that includes every finding and its FP status.
+
+    This file is written regardless of the requested output formats and serves
+    as the authoritative record of what was found and how it was triaged.
+    """
+    import json
+
+    findings_data = []
+    for f in result.findings:
+        is_fp = f.triage.is_false_positive if f.triage else False
+        fp_reason = f.triage.fp_reason if f.triage else None
+        findings_data.append({
+            "id": f.id,
+            "title": f.title,
+            "scanner": f.source_scanner,
+            "rule": f.source_rule,
+            "severity": f.effective_severity.value,
+            "raw_severity": f.raw_severity.value,
+            "category": f.category.value,
+            "file": f.location.file,
+            "start_line": f.location.start_line,
+            "end_line": f.location.end_line,
+            "is_false_positive": is_fp,
+            "fp_reason": fp_reason,
+            "triage_confidence": f.triage.confidence if f.triage else None,
+            "exploitability": f.triage.exploitability.value if f.triage else None,
+            "triage_reasoning": f.triage.reasoning if f.triage else None,
+        })
+
+    payload = {
+        "scan_timestamp": timestamp,
+        "target": result.metadata.target_path,
+        "total_findings": len(findings_data),
+        "true_positives": sum(1 for f in findings_data if not f["is_false_positive"]),
+        "false_positives": sum(1 for f in findings_data if f["is_false_positive"]),
+        "findings": findings_data,
+    }
+
+    out_path = out_dir / f"kova-all-findings_{timestamp}.json"
+    out_path.write_text(json.dumps(payload, indent=2, default=str))
+    if not quiet:
+        console.print(f"[green]✓[/green] All findings saved: {out_path}")
 
 
 if __name__ == "__main__":

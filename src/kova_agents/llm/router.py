@@ -307,6 +307,9 @@ class LLMRouter:
         litellm.suppress_debug_info = True
 
         temp = temperature if temperature is not None else self.config.temperature
+        # Gemini 3 models require temperature >= 1.0 to avoid degraded reasoning
+        if re.search(r"gemini-3", model, re.IGNORECASE) and temp < 1.0:
+            temp = 1.0
 
         # Build kwargs
         kwargs: dict[str, Any] = {
