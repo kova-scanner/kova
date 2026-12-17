@@ -100,7 +100,8 @@ class DefectDojoFormatter(OutputPlugin):
         payload = {"findings": dojo_findings}
         content = json.dumps(payload, indent=2, default=str)
 
-        self._push_to_api(content, metadata)
+        if getattr(options, "push_defectdojo", False):
+            self._push_to_api(content, metadata)
         return content
 
     def _push_to_api(self, payload_json: str, metadata: ScanMetadata) -> None:

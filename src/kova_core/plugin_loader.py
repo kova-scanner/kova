@@ -19,7 +19,8 @@ class PluginLoader:
     SCANNER_GROUP = "kova.scanners"
     FORMATTER_GROUP = "kova.formatters"
 
-    def __init__(self) -> None:
+    def __init__(self, *, builtins_only=False) -> None:
+        self.builtins_only = builtins_only
         self._scanners: dict[str, Any] = {}
         self._formatters: dict[str, Any] = {}
         self._loaded = False
@@ -27,6 +28,15 @@ class PluginLoader:
     def discover(self) -> None:
         """Discover all installed plugins via entry_points."""
         if self._loaded:
+            return
+
+        if self.builtins_only:
+            # Do not import third-party entry points during a local scan.
+            dist = importlib.metadata.distribution("kova-security")
+            for ep in dist.entry_points:
+                if ep.group == self.FORMATTER_GROUP:
+                    self._formatters[ep.name] = ep.load()()
+            self._loaded = True
             return
 
         # Load scanner plugins (Python 3.12+ compatible)

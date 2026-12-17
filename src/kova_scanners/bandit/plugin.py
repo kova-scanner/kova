@@ -42,8 +42,8 @@ class BanditScanner(ScannerPlugin):
             return []
         try:
             data = json.loads(output.stdout)
-        except json.JSONDecodeError:
-            return []
+        except json.JSONDecodeError as exc:
+            raise ValueError("Malformed scanner JSON") from exc
 
         findings = []
         for result in data.get("results", []):

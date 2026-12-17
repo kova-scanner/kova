@@ -13,11 +13,11 @@ class SarifFormatter(OutputPlugin):
             "runs": [{
                 "tool": {"driver": {
                     "name": metadata.tool_name, "version": metadata.tool_version,
-                    "informationUri": "https://github.com/kova/kova",
+                    "informationUri": "https://github.com/kova-scanner/kova",
                     "rules": self._build_rules(findings),
                 }},
                 "results": [self._to_result(f) for f in findings if f.is_actionable()],
-                "invocations": [{"executionSuccessful": True, "startTimeUtc": metadata.timestamp.isoformat() + "Z"}],
+                "invocations": [{"executionSuccessful": not metadata.execution_errors, "startTimeUtc": metadata.timestamp.isoformat() + "Z"}],
             }],
         }
         return json.dumps(sarif, indent=2, default=str)
@@ -36,7 +36,7 @@ class SarifFormatter(OutputPlugin):
         return rules
 
     def _to_result(self, f):
-        return {
+        result = {
             "ruleId": f.source_rule or f.id, "message": {"text": f.title},
             "level": self._sev_to_level(f.effective_severity.value),
             "locations": [{"physicalLocation": {
@@ -45,8 +45,17 @@ class SarifFormatter(OutputPlugin):
                            "snippet": {"text": f.location.snippet[:200]}},
             }}],
             "fingerprints": {"primaryLocationLineHash": f.id},
-            "properties": {"confidence": f.triage.confidence if f.triage else 0.5},
+            "properties": {"confidence": f.triage.confidence if f.triage else f.metadata.get("confidence", 0.5)},
         }
+
+        if f.source_scanner == "native" and f.metadata.get("related"):
+            result["relatedLocations"] = [
+                {"id": index, "message": {"text": item["name"]},
+                 "physicalLocation": {"artifactLocation": {"uri": item["file"]},
+                                      "region": {"startLine": item["line"]}}}
+                for index, item in enumerate(f.metadata["related"], 1)
+            ]
+        return result
 
     def _sev_to_level(self, sev):
         return {"critical": "error", "high": "error", "medium": "warning", "low": "note", "info": "note"}.get(sev, "warning")

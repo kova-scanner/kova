@@ -47,10 +47,14 @@ def scan(
     path: str = typer.Argument(".", help="Path to scan (directory or file)"),
     format: Optional[str] = typer.Option(None, "--format", "-f", help="Output formats (comma-separated): table,json,sarif,csv,yaml,markdown,junit,html,github"),
     output: Optional[str] = typer.Option(None, "--output", "-o", help="Output directory for file formats"),
-    severity: Optional[str] = typer.Option(None, "--severity", "-s", help="Minimum severity threshold: critical,high,medium,low,info"),
+    severity: Optional[str] = typer.Option(None, "--severity", "--fail-on", "-s", help="Minimum severity threshold: critical,high,medium,low,info"),
     provider: Optional[str] = typer.Option(None, "--provider", "-p", help="LLM provider: anthropic,openai,gemini,bedrock,vertex_ai,ollama"),
     model: Optional[str] = typer.Option(None, "--model", "-m", help="LLM model name"),
-    offline: bool = typer.Option(False, "--offline", help="Disable cloud LLM calls"),
+    offline: bool = typer.Option(False, "--offline", help="Require native local operation"),
+    external: bool = typer.Option(False, "--external-scanners", help="Also run installed scanner plugins"),
+    ai: bool = typer.Option(False, "--ai-triage", help="Enable LLM assistance for external results"),
+    enrich: bool = typer.Option(False, "--enrich", help="Fetch EPSS for external results"),
+    push: bool = typer.Option(False, "--push-defectdojo", help="Publish DefectDojo report"),
     changed_only: bool = typer.Option(False, "--changed-only", help="Only scan changed files (requires git)"),
     no_triage: bool = typer.Option(False, "--no-triage", help="Skip LLM-based triage"),
     no_fix: bool = typer.Option(False, "--no-fix", help="Skip fix generation"),
@@ -99,26 +103,39 @@ def scan(
         config = load_config(config_path=config_file, cli_overrides=overrides, env_file=env_file)
     except Exception as e:
         console.print(f"[red]Configuration error:[/red] {e}")
-        raise typer.Exit(1)
+        raise typer.Exit(2)
+
+    if severity is not None and SevEnum.from_string(severity) == SevEnum.UNKNOWN:
+        raise typer.BadParameter("Unknown severity")
+    if config.llm.offline_mode and any((external, ai, enrich, push)):
+        raise typer.BadParameter("Offline mode conflicts with external or network options")
+    if ((ai or enrich) and not external) or ((provider or model) and not ai):
+        raise typer.BadParameter("Use --external-scanners with --ai-triage or --enrich")
+    if push and "defectdojo" not in config.formats:
+        raise typer.BadParameter("Select --format defectdojo for publishing")
+    if config.changed_only:
+        raise typer.BadParameter("Incremental scans are not supported in 0.3")
 
     # Resolve target path
-    target = Path(path).resolve()
+    target = Path(path).absolute()
+    if target.is_symlink():
+        raise typer.BadParameter("Use a non-symlink scan target")
     if not target.exists():
         console.print(f"[red]Target path not found:[/red] {path}")
-        raise typer.Exit(1)
+        raise typer.Exit(2)
 
     # Show scan info
     if not quiet:
         console.print()
         console.print("[bold]🔒 Kova[/bold]", justify="center")
         console.print(f"Scanning: [cyan]{target}[/cyan]")
-        console.print(f"Provider: [cyan]{config.llm.provider}/{config.llm.model}[/cyan]")
+        console.print("Native + external scanners" if external else "Native scanner")
         if config.llm.offline_mode:
-            console.print("[yellow]⚡ Offline mode — using heuristics only[/yellow]")
+            console.print("[yellow]⚡ Offline mode[/yellow]")
         console.print()
 
     # Run scan
-    orchestrator = Orchestrator(config)
+    orchestrator = Orchestrator(config, external=external, ai=ai, enrich=enrich, push=push)
 
     try:
         result = asyncio.run(orchestrator.run(str(target)))
@@ -130,7 +147,7 @@ def scan(
         if verbose:
             import traceback
             traceback.print_exc()
-        raise typer.Exit(1)
+        raise typer.Exit(2)
 
     # Print errors and warnings
     for warning in result.warnings:
@@ -154,7 +171,10 @@ def scan(
         no_color=no_color,
     )
 
+    previous_errors = len(result.errors)
     outputs = orchestrator.format_output(result, formats, options)
+    for error in result.errors[previous_errors:]:
+        console.print(error, markup=False)
 
     for fmt_name, content in outputs.items():
         formatter = orchestrator.plugin_loader.get_formatter(fmt_name)
@@ -195,12 +215,39 @@ def scan(
         if not quiet:
             console.print(
                 f"\n[red]✗ {len(blocking_actionable)} findings at or above "
-                f"{severity} severity[/red]"
+                f"{threshold.value} severity[/red]"
             )
         raise typer.Exit(1)
     else:
         if not quiet:
             console.print(f"\n[green]✓ No blocking findings[/green]")
+
+
+rules = typer.Typer(help="Inspect native security rules")
+app.add_typer(rules, name="rules")
+
+
+@rules.command("list")
+def list_rules() -> None:
+    from kova_core.native import RULES
+
+    for rule, (title, level, _, _) in RULES.items():
+        console.print(f"KOVA-{rule}  {level:8}  {title}")
+
+
+@app.command()
+def explain(rule: str) -> None:
+    from kova_core.native import RULES
+
+    key = rule.upper().removeprefix("KOVA-")
+    if key not in RULES:
+        raise typer.BadParameter("Unknown native rule")
+    from kova_core.workloads import owasp_tags
+
+    title, level, fix, control = RULES[key]
+    console.print(f"KOVA-{key}  {level}  {title}\n{fix}\nNIST SP 800-53 Rev. 5 {control}")
+    if tags := owasp_tags(key):
+        console.print("OWASP " + ", ".join(tags))
 
 
 @app.command()
@@ -229,7 +276,7 @@ def providers() -> None:
 
     console.print(table)
     console.print("\n[dim]Configure via .kova.toml, env vars, or CLI flags.[/dim]")
-    console.print("[dim]Example: kova scan . --provider gemini --model gemini-2.5-pro[/dim]\n")
+    console.print("[dim]Example: kova scan . --external-scanners --ai-triage --provider gemini --model gemini-2.5-pro[/dim]\n")
 
 
 @app.command()
@@ -248,6 +295,7 @@ def scanners() -> None:
     table.add_column("Categories")
     table.add_column("Status")
 
+    table.add_row("native", "Python, JSON, YAML, Markdown, HCL, Bicep", "AI, cloud", "built in")
     for name, scanner in sorted(all_scanners.items()):
         langs = ", ".join(scanner.supported_languages()[:5])
         if len(scanner.supported_languages()) > 5:
@@ -323,6 +371,7 @@ def _save_all_findings_json(result, out_dir: Path, timestamp: str, quiet: bool) 
     payload = {
         "scan_timestamp": timestamp,
         "target": result.metadata.target_path,
+        "execution_errors": result.errors,
         "total_findings": len(findings_data),
         "true_positives": sum(1 for f in findings_data if not f["is_false_positive"]),
         "false_positives": sum(1 for f in findings_data if f["is_false_positive"]),

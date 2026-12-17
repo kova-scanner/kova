@@ -36,8 +36,8 @@ class GitleaksScanner(ScannerPlugin):
             return []
         try:
             results = json.loads(output.stdout)
-        except json.JSONDecodeError:
-            return []
+        except json.JSONDecodeError as exc:
+            raise ValueError("Malformed scanner JSON") from exc
         if not isinstance(results, list):
             return []
 
@@ -57,7 +57,7 @@ class GitleaksScanner(ScannerPlugin):
                     end_line=result.get("EndLine", 0),
                     start_col=result.get("StartColumn", 0),
                     end_col=result.get("EndColumn", 0),
-                    snippet=result.get("Match", "")[:100] + "..." if len(result.get("Match", "")) > 100 else result.get("Match", ""),
+                    snippet="[REDACTED]",
                     language="unknown",
                 ),
                 metadata={"entropy": result.get("Entropy", 0), "author": result.get("Author", ""), "commit": result.get("Commit", "")},

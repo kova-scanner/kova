@@ -36,14 +36,19 @@ logger = logging.getLogger(__name__)
 class Orchestrator:
     """Main pipeline controller."""
 
-    def __init__(self, config: KovaConfig):
+    def __init__(self, config: KovaConfig, *, external=False, ai=False, enrich=False, push=False):
+        if config.llm.offline_mode and any((external, ai, enrich, push)):
+            raise ValueError("Offline mode only supports native scanning and local reports")
+        self.external = external
+        self.enrich = enrich
+        self.push = push
         self.config = config
-        self.plugin_loader = PluginLoader()
+        self.plugin_loader = PluginLoader(builtins_only=not external)
         self.lang_detector = LanguageDetector(exclude_paths=config.exclude_paths)
         self.llm: Optional[LLMRouter] = None
 
         # Initialize LLM if any agent needs it
-        if config.enable_triage_agent or config.enable_fix_agent:
+        if ai and (config.enable_triage_agent or config.enable_fix_agent):
             try:
                 self.llm = LLMRouter(config.llm)
                 logger.info(f"LLM initialized: {config.llm.provider}/{config.llm.model}")
@@ -59,9 +64,14 @@ class Orchestrator:
         Returns:
             ScanResult with all findings, metadata, and errors
         """
+        from kova_core.native import scan_native
+
         start_time = time.time()
-        errors: list[str] = []
-        warnings: list[str] = []
+        native = scan_native(target_path, self.config.exclude_paths, require_artifacts=not self.external)
+        if not self.external:
+            return native
+        errors = native.errors.copy()
+        warnings = native.warnings.copy()
 
         # ── Phase 1: Language Detection ──────────────────────────────────
         logger.info(f"Phase 1: Detecting languages in {target_path}")
@@ -120,14 +130,6 @@ class Orchestrator:
                 "No security scanners are installed. Install at least one: "
                 "semgrep, trivy, bandit, gitleaks, osv-scanner, checkov"
             )
-            return ScanResult(
-                metadata=self._build_metadata(
-                    target_path, detection, [], 0, int((time.time() - start_time) * 1000)
-                ),
-                errors=errors,
-                warnings=warnings,
-            )
-
         logger.info(f"Running {len(available_scanners)} scanners: {list(available_scanners.keys())}")
 
         # Run scanners in parallel
@@ -173,7 +175,7 @@ class Orchestrator:
         try:
             from kova_core.analysis.epss import EPSSClient, extract_cves_from_findings
             cves = extract_cves_from_findings(enriched)
-            if cves:
+            if self.enrich and cves:
                 epss_client = EPSSClient()
                 epss_scores = await epss_client.get_scores(cves)
                 epss_data = {cve: score.to_dict() for cve, score in epss_scores.items()}
@@ -261,6 +263,9 @@ class Orchestrator:
             target_path, detection, list(available_scanners.keys()),
             detection.total_files, duration_ms,
         )
+        enriched.extend(native.findings)
+        metadata.scanners_used.append("native")
+        metadata.execution_errors = errors.copy()
         metadata.total_findings = len(enriched)
         metadata.findings_by_severity = {}
         for f in enriched:
@@ -295,14 +300,22 @@ class Orchestrator:
         """Run all scanners concurrently and collect findings."""
 
         async def run_one(name: str, scanner) -> list[Finding]:
+            output = None
             try:
                 logger.info(f"  Running scanner: {name}")
                 output = await scanner.scan(target, config, languages)
+                findings_exit = name in {"checkov", "osv", "osv-scanner", "gosec"}
+                if output.return_code != 0 and not (findings_exit and output.return_code == 1):
+                    raise ValueError(f"exit status {output.return_code}")
+                if not output.stdout.strip() and name != "trufflehog":
+                    raise ValueError("Missing scanner report")
                 findings = scanner.parse_output(output)
+                if output.return_code == 1 and not findings:
+                    raise ValueError("Nonzero exit without findings")
                 logger.info(f"  {name}: {len(findings)} findings")
                 return findings
             except Exception as e:
-                msg = f"Scanner '{name}' failed: {e}"
+                msg = f"Scanner '{name}' failed ({type(e).__name__}, exit {getattr(output, 'return_code', 'unknown')})"
                 logger.error(msg)
                 errors.append(msg)
                 return []
@@ -330,6 +343,8 @@ class Orchestrator:
             # Build dedup key from location and type
             key_parts = [
                 finding.location.file,
+                finding.source_rule,
+                str(finding.metadata.get("resource", "")),
                 str(finding.location.start_line),
                 finding.type or finding.title[:50],
             ]
@@ -365,7 +380,19 @@ class Orchestrator:
 
         result = findings
         for agent in agents:
-            result = await agent.run(result)
+            if isinstance(agent, (TriageAgent, FixAgent)):
+                # Never submit secret findings to a model or suppress them by path.
+                eligible = [f for f in result if f.category.value != "secrets"]
+                await agent.run(eligible)
+                if isinstance(agent, TriageAgent):
+                    for finding in eligible:
+                        if finding.triage:
+                            # Keep suggested suppression and severity advisory.
+                            finding.metadata["triage_suggestion"] = finding.triage.model_dump(mode="json")
+                            finding.triage.is_false_positive = False
+                            finding.triage.adjusted_severity = finding.raw_severity
+            else:
+                result = await agent.run(result)
 
         return result
 
@@ -389,15 +416,17 @@ class Orchestrator:
             options = OutputOptions()
 
         # Pass compliance summary and attack surface to formatters
+        options.push_defectdojo = self.push
         options.compliance_summary = result.compliance_summary
         options.attack_surface = result.attack_surface
         options.depth_analysis = result.depth_analysis
 
         outputs: dict[str, str] = {}
+        result.metadata.execution_errors = result.errors
         for fmt_name in format_names:
             formatter = self.plugin_loader.get_formatter(fmt_name)
             if not formatter:
-                logger.warning(f"Unknown output format: {fmt_name}")
+                result.errors.append(f"Unknown output format: {fmt_name}")
                 continue
             try:
                 output = formatter.render(result.findings, result.metadata, options)
@@ -406,7 +435,7 @@ class Orchestrator:
                 outputs[fmt_name] = output
             except Exception as e:
                 logger.error(f"Formatter '{fmt_name}' failed: {e}")
-                outputs[fmt_name] = f"Error rendering {fmt_name}: {e}"
+                result.errors.append(f"Error rendering {fmt_name}")
 
         return outputs
 

@@ -240,6 +240,10 @@ class Finding(BaseModel):
     def id(self) -> str:
         """Deterministic fingerprint for deduplication and tracking."""
         content = f"{self.source_scanner}:{self.source_rule}:{self.type}:{self.location.file}:{self.location.start_line}:{self.title}"
+        if self.source_scanner == "native":
+            content += ":" + str(self.metadata.get("resource", ""))
+            if self.metadata.get("related"):
+                content += json.dumps(self.metadata["related"], sort_keys=True)
         return hashlib.sha256(content.encode()).hexdigest()[:16]
 
     @computed_field  # type: ignore[misc]
@@ -294,7 +298,8 @@ class ScanMetadata(BaseModel):
     """Results metadata for reports."""
 
     tool_name: str = "kova"
-    tool_version: str = "0.1.0"
+    tool_version: str = "0.3.0"
+    execution_errors: list[str] = Field(default_factory=list)
     timestamp: datetime = Field(default_factory=datetime.utcnow)
     duration_ms: int = 0
     target_path: str = ""

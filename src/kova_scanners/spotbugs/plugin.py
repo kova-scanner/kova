@@ -135,14 +135,13 @@ class SpotBugsScanner(ScannerPlugin):
 
     def parse_output(self, output: ScanOutput) -> list[Finding]:
         raw = output.stdout.strip()
-        if not raw or "<BugCollection" not in raw:
-            return []
+        if "<BugCollection" not in raw:
+            raise ValueError("Missing SpotBugs report")
 
         try:
             root = ET.fromstring(raw)
         except ET.ParseError as e:
-            logger.warning(f"SpotBugs XML parse error: {e}")
-            return []
+            raise ValueError("Malformed SpotBugs report") from e
 
         # Build file-path map from <Project><SrcDir> entries
         src_dirs: list[str] = [sd.text or "" for sd in root.findall("Project/SrcDir")]

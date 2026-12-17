@@ -1,5 +1,5 @@
 name: 'Kova Security Scanner'
-description: 'AI-powered multi-agent application security scanning'
+description: 'Static AI and cloud configuration scanning'
 author: 'Kova Contributors'
 
 branding:
@@ -18,7 +18,7 @@ inputs:
     default: 'medium'
   provider:
     description: 'LLM provider (anthropic, openai, gemini, bedrock, vertex_ai, ollama)'
-    default: 'anthropic'
+    default: ''
   model:
     description: 'LLM model name'
     default: ''
@@ -26,7 +26,7 @@ inputs:
     description: 'Enable auto-fix suggestions'
     default: 'true'
   offline:
-    description: 'Disable cloud LLM calls'
+    description: 'Require a native scan'
     default: 'false'
   changed-only:
     description: 'Only scan changed files in PR'
@@ -35,66 +35,67 @@ inputs:
     description: 'Path to .kova.toml config file'
     default: ''
 
+  external-scanners:
+    description: 'Also run installed external scanners on trusted inputs'
+    default: 'false'
+
 outputs:
   findings-count:
-    description: 'Total number of actionable findings'
+    description: 'Actionable findings'
+    value: ${{ steps.scan.outputs.findings-count }}
   critical-count:
-    description: 'Number of critical findings'
+    description: 'Actionable critical findings'
+    value: ${{ steps.scan.outputs.critical-count }}
   sarif-file:
-    description: 'Path to SARIF output file'
+    description: 'Generated SARIF report'
+    value: ${{ steps.scan.outputs.sarif-file }}
 
 runs:
-  using: 'composite'
+  using: composite
   steps:
-    - name: Set up Python
-      uses: actions/setup-python@v5
+    - uses: actions/setup-python@v5
       with:
         python-version: '3.12'
-
-    - name: Install Kova
+    - name: Install Kova from the selected action revision
       shell: bash
-      run: |
-        pip install kova-security semgrep bandit
-        # Install optional scanners if available
-        which trivy >/dev/null 2>&1 || echo "Note: trivy not installed, SCA scanning limited"
-        which gitleaks >/dev/null 2>&1 || echo "Note: gitleaks not installed, secret scanning disabled"
-
-    - name: Run Kova Scan
+      run: python -m pip install "$GITHUB_ACTION_PATH/.."
+    - name: Scan
+      id: scan
       shell: bash
+      env:
+        TARGET: ${{ inputs.path }}
+        FORMATS: ${{ inputs.format }}
+        THRESHOLD: ${{ inputs.severity-threshold }}
+        OFFLINE: ${{ inputs.offline }}
+        EXTERNAL: ${{ inputs.external-scanners }}
+        PROVIDER: ${{ inputs.provider }}
+        MODEL: ${{ inputs.model }}
+        CONFIG: ${{ inputs.config }}
+        AUTO_FIX: ${{ inputs.auto-fix }}
+        CHANGED: ${{ inputs.changed-only }}
       run: |
-        ARGS="--format ${{ inputs.format }} --severity ${{ inputs.severity-threshold }}"
-        
-        if [ -n "${{ inputs.provider }}" ]; then
-          ARGS="$ARGS --provider ${{ inputs.provider }}"
-        fi
-        
-        if [ -n "${{ inputs.model }}" ]; then
-          ARGS="$ARGS --model ${{ inputs.model }}"
-        fi
-        
-        if [ "${{ inputs.offline }}" = "true" ]; then
-          ARGS="$ARGS --offline"
-        fi
-        
-        if [ "${{ inputs.changed-only }}" = "true" ]; then
-          ARGS="$ARGS --changed-only"
-        fi
-        
-        if [ "${{ inputs.auto-fix }}" = "false" ]; then
-          ARGS="$ARGS --no-fix"
-        fi
-        
-        if [ -n "${{ inputs.config }}" ]; then
-          ARGS="$ARGS --config ${{ inputs.config }}"
-        fi
-        
-        ARGS="$ARGS --output ./kova-reports/"
-        
-        kova scan ${{ inputs.path }} $ARGS || true
-
-    - name: Upload SARIF (if generated)
-      if: always() && hashFiles('kova-reports/*.sarif.json') != ''
-      uses: github/codeql-action/upload-sarif@v3
+        out=$(mktemp -d "$RUNNER_TEMP/kova.XXXXXXXX")
+        args=(--format "$FORMATS,json" --severity "$THRESHOLD" --output "$out")
+        if [[ "$EXTERNAL" == true ]]; then args+=(--external-scanners); fi
+        if [[ "$OFFLINE" == true ]]; then args+=(--offline); fi
+        if [[ "$CHANGED" == true ]]; then args+=(--changed-only); fi
+        if [[ "$AUTO_FIX" == false ]]; then args+=(--no-fix); fi
+        if [[ -n "$PROVIDER" ]]; then args+=(--ai-triage --provider "$PROVIDER"); fi
+        if [[ -n "$MODEL" ]]; then args+=(--model "$MODEL"); fi
+        if [[ -n "$CONFIG" ]]; then args+=(--config "$CONFIG"); fi
+        status=0
+        kova scan "${args[@]}" -- "$TARGET" || status=$?
+        for file in "$out"/*.sarif.json; do
+          if [[ -f "$file" ]]; then echo "sarif-file=$file" >> "$GITHUB_OUTPUT"; fi
+        done
+        for file in "$out"/kova-results_*.json; do
+          if [[ -f "$file" && "${file##*/}" != *.*.json ]]; then
+            jq -r '"findings-count=\(.summary.actionable)", "critical-count=\(.summary.by_severity.critical // 0)"' "$file" >> "$GITHUB_OUTPUT"
+          fi
+        done
+        exit "$status"
+    - name: Upload SARIF
+      if: always() && steps.scan.outputs.sarif-file != '' && inputs.offline != 'true'
+      uses: github/codeql-action/upload-sarif@v4
       with:
-        sarif_file: kova-reports/kova-results.sarif.json
-      continue-on-error: true
+        sarif_file: ${{ steps.scan.outputs.sarif-file }}

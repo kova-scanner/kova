@@ -88,8 +88,8 @@ class NodeJsScanScanner(ScannerPlugin):
             return []
         try:
             data = json.loads(raw)
-        except json.JSONDecodeError:
-            return []
+        except json.JSONDecodeError as exc:
+            raise ValueError("Malformed scanner JSON") from exc
 
         findings = []
 

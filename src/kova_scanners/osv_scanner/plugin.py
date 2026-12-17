@@ -17,7 +17,8 @@ class OSVScanner(ScannerPlugin):
     def parse_output(self, output: ScanOutput) -> list[Finding]:
         if not output.stdout.strip(): return []
         try: data = json.loads(output.stdout)
-        except json.JSONDecodeError: return []
+        except json.JSONDecodeError as exc:
+            raise ValueError("Malformed scanner JSON") from exc
         findings = []
         for result in data.get("results", []):
             source_path = result.get("source", {}).get("path", "")

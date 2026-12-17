@@ -95,9 +95,8 @@ class SemgrepScanner(ScannerPlugin):
 
         try:
             data = json.loads(output.stdout)
-        except json.JSONDecodeError as e:
-            logger.error(f"Failed to parse Semgrep output: {e}")
-            return []
+        except json.JSONDecodeError as exc:
+            raise ValueError("Malformed scanner JSON") from exc
 
         findings: list[Finding] = []
         results = data.get("results", [])

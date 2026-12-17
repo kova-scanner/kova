@@ -169,6 +169,9 @@ class ScannerPlugin(ABC):
                 duration_ms=duration_ms,
             )
         except asyncio.TimeoutError:
+            if proc.returncode is None:
+                proc.kill()
+                await proc.communicate()
             duration_ms = int((time.time() - start) * 1000)
             logger.error(f"Scanner '{self.name()}' timed out after {timeout}s")
             return ScanOutput(

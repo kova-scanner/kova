@@ -45,8 +45,8 @@ class TruffleHogScanner(ScannerPlugin):
                 continue
             try:
                 result = json.loads(line)
-            except json.JSONDecodeError:
-                continue
+            except json.JSONDecodeError as exc:
+                raise ValueError("Malformed scanner JSON") from exc
 
             source_data = result.get("SourceMetadata", {}).get("Data", {})
             fs_data = source_data.get("Filesystem", {})
@@ -56,7 +56,6 @@ class TruffleHogScanner(ScannerPlugin):
             line_num = int(fs_data.get("line") or git_data.get("line") or 0)
 
             detector_name = result.get("DetectorName", "unknown")
-            raw = result.get("Raw", "")
             verified = result.get("Verified", False)
 
             severity = Severity.CRITICAL if verified else Severity.HIGH
@@ -76,14 +75,13 @@ class TruffleHogScanner(ScannerPlugin):
                     file=file_path,
                     start_line=line_num,
                     end_line=line_num,
-                    snippet=raw[:120] + "..." if len(raw) > 120 else raw,
+                    snippet="[REDACTED]",
                     language="unknown",
                 ),
                 metadata={
                     "detector_name": detector_name,
                     "verified": verified,
                     "decoder_name": result.get("DecoderName", ""),
-                    "extra_data": result.get("ExtraData", {}),
                 },
             ))
         return findings

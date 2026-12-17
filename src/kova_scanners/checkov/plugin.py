@@ -15,13 +15,22 @@ class CheckovScanner(ScannerPlugin):
         cmd = ["checkov", "-d", target.path, "-o", "json", "--quiet", "--compact"]
         return await self.run_command(cmd, timeout=config.timeout_seconds)
     def parse_output(self, output: ScanOutput) -> list[Finding]:
-        if not output.stdout.strip(): return []
-        try:
-            data = json.loads(output.stdout)
-            if isinstance(data, list): data = data[0] if data else {}
-        except json.JSONDecodeError: return []
+        data = json.loads(output.stdout)
+        reports = data if isinstance(data, list) else [data]
         findings = []
-        for check_type in data.get("results", {}).get("failed_checks", []):
+        for report in reports:
+            results = report["results"]
+            if results.get("parsing_errors"):
+                raise ValueError("Checkov reported parsing errors")
+            checks = results["failed_checks"]
+            if not isinstance(checks, list):
+                raise ValueError("Invalid Checkov failed_checks")
+            findings.extend(self._failed_checks(checks))
+        return findings
+
+    def _failed_checks(self, checks: list[dict]) -> list[Finding]:
+        findings = []
+        for check_type in checks:
             severity = Severity.from_string(check_type.get("severity", "MEDIUM") or "MEDIUM")
             findings.append(Finding(
                 source_scanner="checkov", source_rule=check_type.get("check_id", ""),
