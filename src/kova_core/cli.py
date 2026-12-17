@@ -55,6 +55,8 @@ def scan(
     ai: bool = typer.Option(False, "--ai-triage", help="Enable LLM assistance for external results"),
     enrich: bool = typer.Option(False, "--enrich", help="Fetch EPSS for external results"),
     push: bool = typer.Option(False, "--push-defectdojo", help="Publish DefectDojo report"),
+    baseline: Optional[Path] = typer.Option(None, "--baseline", help="Only block on new native findings"),
+    write_baseline: Optional[Path] = typer.Option(None, "--write-baseline", help="Create a new native baseline without overwriting a file"),
     changed_only: bool = typer.Option(False, "--changed-only", help="Only scan changed files (requires git)"),
     no_triage: bool = typer.Option(False, "--no-triage", help="Skip LLM-based triage"),
     no_fix: bool = typer.Option(False, "--no-fix", help="Skip fix generation"),
@@ -113,8 +115,12 @@ def scan(
         raise typer.BadParameter("Use --external-scanners with --ai-triage or --enrich")
     if push and "defectdojo" not in config.formats:
         raise typer.BadParameter("Select --format defectdojo for publishing")
+    if baseline and write_baseline:
+        raise typer.BadParameter("Choose either --baseline or --write-baseline")
+    if external and (baseline or write_baseline):
+        raise typer.BadParameter("Baselines require a native scan")
     if config.changed_only:
-        raise typer.BadParameter("Incremental scans are not supported in 0.3")
+        raise typer.BadParameter("Incremental scans are not supported in 0.4")
 
     # Resolve target path
     target = Path(path).absolute()
@@ -148,6 +154,17 @@ def scan(
             import traceback
             traceback.print_exc()
         raise typer.Exit(2)
+
+    if baseline:
+        from kova_core.baseline import compare
+
+        try:
+            summary = compare(baseline, result)
+        except (OSError, ValueError, RecursionError):
+            result.errors.append("Cannot read baseline. Provide a valid Kova native baseline.")
+        else:
+            if not quiet:
+                console.print("Baseline  " + "  ".join(f"{v} {k}" for k, v in summary.items()))
 
     # Print errors and warnings
     for warning in result.warnings:
@@ -191,7 +208,7 @@ def scan(
             out_path.write_text(content)
             if not quiet:
                 console.print(f"[green]✓[/green] Written: {out_path}")
-            if fmt_name == "table":
+            if fmt_name in {"table", "github"}:
                 print(content)          # also echo to stdout for visibility
         elif ext is None or fmt_name == "table":
             # No output_dir — stream to stdout
@@ -203,11 +220,25 @@ def scan(
             if not quiet:
                 console.print(f"[green]✓[/green] Written: {out_path}")
 
+    if write_baseline and not result.errors:
+        from kova_core.baseline import write_baseline as save_baseline
+
+        try:
+            save_baseline(write_baseline, result)
+        except (OSError, ValueError):
+            console.print("Cannot create baseline. Choose a new file in a writable directory.")
+            raise typer.Exit(2) from None
+        if not quiet:
+            console.print(f"Created baseline {write_baseline}", markup=False)
+
     # Exit code based on findings
     actionable = result.actionable_findings()
     threshold = SevEnum.from_string(severity) if severity is not None else config.severity_threshold
     blocking = result.findings_above_threshold(threshold)
-    blocking_actionable = [f for f in blocking if f.is_actionable()]
+    blocking_actionable = [
+        f for f in blocking if f.is_actionable()
+        and not (baseline and f.metadata.get("baseline_state") == "unchanged")
+    ]
 
     if result.errors:
         raise typer.Exit(2)
@@ -295,7 +326,7 @@ def scanners() -> None:
     table.add_column("Categories")
     table.add_column("Status")
 
-    table.add_row("native", "Python, JSON, YAML, Markdown, HCL, Bicep", "AI, cloud", "built in")
+    table.add_row("native", "Python, JS/TS, JSON, YAML, Markdown, HCL, Bicep", "AI, cloud", "built in")
     for name, scanner in sorted(all_scanners.items()):
         langs = ", ".join(scanner.supported_languages()[:5])
         if len(scanner.supported_languages()) > 5:
@@ -352,6 +383,7 @@ def _save_all_findings_json(result, out_dir: Path, timestamp: str, quiet: bool) 
         fp_reason = f.triage.fp_reason if f.triage else None
         findings_data.append({
             "id": f.id,
+            "baseline_state": f.metadata.get("baseline_state"),
             "title": f.title,
             "scanner": f.source_scanner,
             "rule": f.source_rule,
@@ -372,6 +404,7 @@ def _save_all_findings_json(result, out_dir: Path, timestamp: str, quiet: bool) 
         "scan_timestamp": timestamp,
         "target": result.metadata.target_path,
         "execution_errors": result.errors,
+        "baseline": result.metadata.baseline,
         "total_findings": len(findings_data),
         "true_positives": sum(1 for f in findings_data if not f["is_false_positive"]),
         "false_positives": sum(1 for f in findings_data if f["is_false_positive"]),

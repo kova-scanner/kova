@@ -428,7 +428,7 @@ def owasp_tags(rule):
         return ["LLM06:2025", "ASI02:2026"]
     if rule in {"AGT-003", "PY-001", "PY-002"}:
         return ["ASI02:2026"]
-    if rule == "PY-003":
+    if rule in {"PY-003", "JS-003", "JS-004"}:
         return ["LLM02:2025"]
     if rule in {"COR-001", "COR-002"}:
         return ["ASI03:2026", "LLM06:2025"]

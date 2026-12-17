@@ -48,6 +48,8 @@ class SarifFormatter(OutputPlugin):
             "properties": {"confidence": f.triage.confidence if f.triage else f.metadata.get("confidence", 0.5)},
         }
 
+        if f.metadata.get("baseline_state") in {"new", "unchanged"}:
+            result["baselineState"] = f.metadata["baseline_state"]
         if f.source_scanner == "native" and f.metadata.get("related"):
             result["relatedLocations"] = [
                 {"id": index, "message": {"text": item["name"]},

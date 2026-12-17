@@ -298,7 +298,8 @@ class ScanMetadata(BaseModel):
     """Results metadata for reports."""
 
     tool_name: str = "kova"
-    tool_version: str = "0.3.0"
+    tool_version: str = "0.4.0"
+    baseline: dict[str, int] = Field(default_factory=dict)
     execution_errors: list[str] = Field(default_factory=list)
     timestamp: datetime = Field(default_factory=datetime.utcnow)
     duration_ms: int = 0

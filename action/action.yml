@@ -35,11 +35,17 @@ inputs:
     description: 'Path to .kova.toml config file'
     default: ''
 
+  baseline:
+    description: 'Optional trusted native baseline file for new findings only'
+    default: ''
   external-scanners:
     description: 'Also run installed external scanners on trusted inputs'
     default: 'false'
 
 outputs:
+  new-findings-count:
+    description: 'New actionable findings, or all actionable findings without a baseline'
+    value: ${{ steps.scan.outputs.new-findings-count }}
   findings-count:
     description: 'Actionable findings'
     value: ${{ steps.scan.outputs.findings-count }}
@@ -67,6 +73,7 @@ runs:
         FORMATS: ${{ inputs.format }}
         THRESHOLD: ${{ inputs.severity-threshold }}
         OFFLINE: ${{ inputs.offline }}
+        BASELINE: ${{ inputs.baseline }}
         EXTERNAL: ${{ inputs.external-scanners }}
         PROVIDER: ${{ inputs.provider }}
         MODEL: ${{ inputs.model }}
@@ -76,6 +83,7 @@ runs:
       run: |
         out=$(mktemp -d "$RUNNER_TEMP/kova.XXXXXXXX")
         args=(--format "$FORMATS,json" --severity "$THRESHOLD" --output "$out")
+        if [[ -n "$BASELINE" ]]; then args+=(--baseline "$BASELINE"); fi
         if [[ "$EXTERNAL" == true ]]; then args+=(--external-scanners); fi
         if [[ "$OFFLINE" == true ]]; then args+=(--offline); fi
         if [[ "$CHANGED" == true ]]; then args+=(--changed-only); fi
@@ -90,7 +98,7 @@ runs:
         done
         for file in "$out"/kova-results_*.json; do
           if [[ -f "$file" && "${file##*/}" != *.*.json ]]; then
-            jq -r '"findings-count=\(.summary.actionable)", "critical-count=\(.summary.by_severity.critical // 0)"' "$file" >> "$GITHUB_OUTPUT"
+            jq -r '"new-findings-count=\(.metadata.baseline.new // .summary.actionable)", "findings-count=\(.summary.actionable)", "critical-count=\(.summary.by_severity.critical // 0)"' "$file" >> "$GITHUB_OUTPUT"
           fi
         done
         exit "$status"

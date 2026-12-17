@@ -93,6 +93,10 @@ class TableFormatter(OutputPlugin):
             console.print(f"Total: {len(actionable)} actionable | {len(false_pos)} false positives filtered", justify="center")
             console.print()
 
+            if metadata.execution_errors:
+                console.print("[red]Incomplete scan. Review execution errors.[/red]", justify="center")
+                if not actionable:
+                    return buf.getvalue()
             if not actionable:
                 console.print("[green]✓ No actionable security findings![/green]", justify="center")
                 console.print()
@@ -101,6 +105,8 @@ class TableFormatter(OutputPlugin):
             # Findings table
             table = Table(show_header=True, header_style="bold", expand=True, show_lines=True)
             table.add_column("#", style="dim", width=4)
+            if metadata.baseline:
+                table.add_column("Baseline", width=10)
             table.add_column("Severity", width=10)
             table.add_column("Category", width=8)
             table.add_column("Title", min_width=32)
@@ -126,10 +132,11 @@ class TableFormatter(OutputPlugin):
 
                 table.add_row(
                     str(i),
+                    *([f.metadata.get("baseline_state", "")] if metadata.baseline else []),
                     Text(sev.upper(), style=color),
                     f.category.value.upper(),
                     _format_title(f),
-                    f.location.file,
+                    Text(f.location.file),
                     str(f.location.start_line),
                     compliance_refs,
                     fix_status,

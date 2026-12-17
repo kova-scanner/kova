@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
+from kova_core import javascript
 from kova_core import workloads as w
 from kova_core.models.finding import (
     Finding,
@@ -225,7 +226,7 @@ def inspect_artifact(path, text):
             yield rule, name, line
 
 
-RULES = {**CONFIG_RULES, **w.EXTRA_RULES}
+RULES = {**CONFIG_RULES, **w.EXTRA_RULES, **javascript.RULES}
 
 ARTIFACTS = {
     ".mcp.json",
@@ -267,7 +268,7 @@ def scan_native(target, exclude, *, require_artifacts=True):
             if rule.startswith(("AWS-", "GCP-", "AZURE-", "COR-"))
             else ScanCategory.CUSTOM
         )
-        if rule in ("MCP-001", "SKL-001"):
+        if rule in ("MCP-001", "SKL-001", "JS-001"):
             category = ScanCategory.SECRETS
         evidence = [asdict(e) for e in related]
         findings.append(
@@ -294,6 +295,7 @@ def scan_native(target, exclude, *, require_artifacts=True):
     for path in files():
         if path.name in exclude or (
             path.name not in ARTIFACTS
+            and path.suffix not in javascript.SUFFIXES
             and path.suffix not in {".tf", ".py", ".bicep", ".yaml", ".yml", ".json"}
         ):
             continue
@@ -311,6 +313,12 @@ def scan_native(target, exclude, *, require_artifacts=True):
             if path.name in ARTIFACTS:
                 for rule, resource, line in inspect_artifact(path, text):
                     emit(rule, w.Evidence(relative, line, resource))
+            elif path.suffix in javascript.SUFFIXES:
+                hits = javascript.analyze(text, path, relative, mcp_checks, literal_secret)
+                if hits is None:
+                    continue
+                for rule, at in hits:
+                    emit(rule, at)
             elif path.suffix == ".py":
                 if not re.search(
                     r"\b(?:agents|crewai|langchain(?:_experimental|_classic)?)\b", text

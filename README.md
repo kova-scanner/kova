@@ -1,6 +1,6 @@
-# Kova 0.3.0
+# Kova 0.4.0
 
-Kova checks AI and cloud configuration files locally. The default scan runs 26 built-in rules without launching external scanners, calling cloud APIs, or requesting model inference.
+Kova checks AI and cloud configuration files locally. The default scan runs 30 built-in rules without launching external scanners, calling cloud APIs, or requesting model inference.
 
 ## Quick start
 
@@ -22,10 +22,41 @@ Exit 0 means no actionable findings at the threshold in supported inputs. Exit 1
 | agent.json, agent.yaml, agent.yml | Top-level tools wildcard and sandbox false in a simple declarative schema |
 | SKILL.md | YAML front matter with literal credentials in env or headers and wildcard allowed-tools |
 | Terraform .tf | SageMaker notebook direct internet and root settings, Vertex AI index public endpoint, Workbench public IP setting, Azure OpenAI or AIServices public networking and local authentication |
+| JavaScript and TypeScript | OpenAI and Anthropic credentials and browser settings, OpenAI Agents tracing, AI SDK telemetry, and MCP transport configuration |
 | Python .py | Literal unsafe execution opt-ins for CrewAI Agent and LangChain CSV or pandas agents, sensitive tracing in OpenAI Agents SDK RunConfig |
 | Terraform IAM | AdministratorAccess role attachments, simple unconditional wildcard IAM policies, GCP project Owner service account grants, Azure subscription Owner assignments |
 | CloudFormation JSON or YAML | IAM roles and policies with literal AdministratorAccess or unrestricted Allow statements |
 | Bicep | Azure AI accounts with public networking or enabled local keys, subscription Owner assignments with literal role IDs |
+
+## JavaScript and TypeScript
+
+The scanner parses .js, .jsx, .mjs, .cjs, .ts, .tsx, .mts and .cts with Tree-sitter. It follows top-level ES imports, named aliases, namespaces, simple CommonJS require declarations and selected module-level constants. No JavaScript runtime or dependency install is required in the scanned repository.
+
+| Rule | Evidence |
+| --- | --- |
+| KOVA-JS-001 | Literal apiKey passed to an OpenAI or Anthropic client |
+| KOVA-JS-002 | Explicit dangerouslyAllowBrowser opt-in on a provider client |
+| KOVA-JS-003 | OpenAI Agents Runner with traceIncludeSensitiveData enabled and tracing not explicitly disabled |
+| KOVA-JS-004 | AI SDK experimental_telemetry enabled with explicit input or output recording |
+| KOVA-MCP-001 | Literal credentials in MCP stdio env or HTTP requestInit headers |
+| KOVA-MCP-003 | Non-loopback HTTP URL in an MCP streamable HTTP or SSE transport |
+
+These checks cover explicit configuration only. Runtime settings, mutations, nested imports, re-exports, arbitrary wrappers, dynamic values and cross-module data flow may be missed. Scope resolution is partial. JavaScript detection does not extend Python handler-to-cloud correlation.
+
+## Adopt a CI baseline
+
+Run a full native scan on a trusted revision. Review the findings and keep the baseline file under trusted change control. Give the CI job a copy from the protected base revision. A baseline supplied by the change being evaluated could suppress new findings.
+
+```bash
+kova scan . --offline --write-baseline kova-baseline.json
+kova scan . --offline --baseline kova-baseline.json --fail-on high --format table,json,sarif
+```
+
+Creation writes a new file and retains the normal severity exit code, including 1 for blocking findings. An incomplete scan cannot create a baseline. Existing files are never overwritten. A missing or invalid baseline returns 2. Baseline options are mutually exclusive and require native scanning.
+
+The file contains a version and a sorted list of SHA-256 fingerprints. Identity uses rule, scanner, severity, relative file, resource and linked evidence names and paths. It excludes line numbers, source code and literal values. Adding a second matching occurrence counts as new. Replacing one non-secret occurrence with another of identical identity and count may look unchanged. Credentials are excluded from matching and always treated as new. Compare the same scan scope each time. An absent match can reflect a scope change.
+
+JSON and SARIF keep all findings and mark new and unchanged entries. The CLI applies its severity threshold to new findings. The table shows both groups. JUnit skips unchanged findings and includes execution errors. GitHub annotations cover new findings. JUnit and annotation severity reporting is independent of the CLI threshold. The composite action accepts a baseline path via the `baseline` input and reports `new-findings-count` alongside total actionable findings.
 
 ## Cross-file evidence
 
