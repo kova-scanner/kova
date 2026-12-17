@@ -36,7 +36,8 @@ logger = logging.getLogger(__name__)
 class Orchestrator:
     """Main pipeline controller."""
 
-    def __init__(self, config: KovaConfig, *, external=False, ai=False, enrich=False, push=False):
+    def __init__(self, config: KovaConfig, *, external=False, ai=False, enrich=False, push=False, policy=None):
+        self.organization_policy = policy
         if config.llm.offline_mode and any((external, ai, enrich, push)):
             raise ValueError("Offline mode only supports native scanning and local reports")
         self.external = external
@@ -67,7 +68,7 @@ class Orchestrator:
         from kova_core.native import scan_native
 
         start_time = time.time()
-        native = scan_native(target_path, self.config.exclude_paths, require_artifacts=not self.external)
+        native = scan_native(target_path, self.config.exclude_paths, require_artifacts=not self.external, policy=self.organization_policy)
         if not self.external:
             return native
         errors = native.errors.copy()
@@ -169,7 +170,7 @@ class Orchestrator:
 
         # ── Phase 6: Depth Analysis ──────────────────────────────────────
         logger.info("Phase 6: Running depth analysis")
-        depth_analysis: dict[str, Any] = {}
+        depth_analysis: dict[str, Any] = native.depth_analysis.copy()
 
         # 6a: EPSS scores for SCA findings
         try:
@@ -277,7 +278,7 @@ class Orchestrator:
             metadata=metadata,
             errors=errors,
             warnings=warnings,
-            compliance_summary=compliance_summary.to_dict(),
+            compliance_summary={**compliance_summary.to_dict(), **native.compliance_summary},
             attack_surface=attack_surface,
             depth_analysis=depth_analysis,
         )

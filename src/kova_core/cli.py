@@ -23,7 +23,7 @@ from rich.logging import RichHandler
 
 app = typer.Typer(
     name="kova",
-    help="AI-powered multi-agent application security scanner",
+    help="Local AI and cloud configuration security scanner",
     no_args_is_help=True,
 )
 console = Console()
@@ -45,7 +45,7 @@ def setup_logging(verbose: bool = False, quiet: bool = False) -> None:
 @app.command()
 def scan(
     path: str = typer.Argument(".", help="Path to scan (directory or file)"),
-    format: Optional[str] = typer.Option(None, "--format", "-f", help="Output formats (comma-separated): table,json,sarif,csv,yaml,markdown,junit,html,github"),
+    format: Optional[str] = typer.Option(None, "--format", "-f", help="Output formats (comma-separated): table,json,sarif,csv,yaml,markdown,junit,html,github,review,graph"),
     output: Optional[str] = typer.Option(None, "--output", "-o", help="Output directory for file formats"),
     severity: Optional[str] = typer.Option(None, "--severity", "--fail-on", "-s", help="Minimum severity threshold: critical,high,medium,low,info"),
     provider: Optional[str] = typer.Option(None, "--provider", "-p", help="LLM provider: anthropic,openai,gemini,bedrock,vertex_ai,ollama"),
@@ -55,6 +55,7 @@ def scan(
     ai: bool = typer.Option(False, "--ai-triage", help="Enable LLM assistance for external results"),
     enrich: bool = typer.Option(False, "--enrich", help="Fetch EPSS for external results"),
     push: bool = typer.Option(False, "--push-defectdojo", help="Publish DefectDojo report"),
+    policy_file: Optional[Path] = typer.Option(None,"--policy",help="Trusted organization controls and exceptions YAML"),
     baseline: Optional[Path] = typer.Option(None, "--baseline", help="Only block on new native findings"),
     write_baseline: Optional[Path] = typer.Option(None, "--write-baseline", help="Create a new native baseline without overwriting a file"),
     changed_only: bool = typer.Option(False, "--changed-only", help="Only scan changed files (requires git)"),
@@ -120,7 +121,7 @@ def scan(
     if external and (baseline or write_baseline):
         raise typer.BadParameter("Baselines require a native scan")
     if config.changed_only:
-        raise typer.BadParameter("Incremental scans are not supported in 0.4")
+        raise typer.BadParameter("Incremental scans are not supported in this version")
 
     # Resolve target path
     target = Path(path).absolute()
@@ -141,7 +142,14 @@ def scan(
         console.print()
 
     # Run scan
-    orchestrator = Orchestrator(config, external=external, ai=ai, enrich=enrich, push=push)
+    policy = None
+    if policy_file:
+        from kova_core.org_policy import load
+        try:
+            policy = load(policy_file)
+        except Exception:
+            raise typer.BadParameter("Invalid organization policy. Check the YAML schema.") from None
+    orchestrator = Orchestrator(config, external=external, ai=ai, enrich=enrich, push=push, policy=policy)
 
     try:
         result = asyncio.run(orchestrator.run(str(target)))
@@ -174,6 +182,7 @@ def scan(
     for error in result.errors:
         console.print(f"[red]✗ {error}[/red]")
 
+    result.metadata.execution_errors = result.errors.copy()
     # ── Always persist all findings (with FP status) ──────────────────────
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     out_dir = Path(config.output_dir) if config.output_dir else Path("scanning_reports")
@@ -326,7 +335,7 @@ def scanners() -> None:
     table.add_column("Categories")
     table.add_column("Status")
 
-    table.add_row("native", "Python, JS/TS, JSON, YAML, Markdown, HCL, Bicep", "AI, cloud", "built in")
+    table.add_row("native", "Python, JS/TS, Go, Java, JSON, YAML, Markdown, HCL, Bicep", "AI, cloud", "built in")
     for name, scanner in sorted(all_scanners.items()):
         langs = ", ".join(scanner.supported_languages()[:5])
         if len(scanner.supported_languages()) > 5:
@@ -366,7 +375,8 @@ def formats() -> None:
 @app.command()
 def version() -> None:
     """Show version information."""
-    console.print("[bold]kova[/bold] v0.1.0")
+    from kova_core.models.finding import ScanMetadata
+    console.print(f"[bold]kova[/bold] v{ScanMetadata().tool_version}")
 
 
 def _save_all_findings_json(result, out_dir: Path, timestamp: str, quiet: bool) -> None:
@@ -384,6 +394,8 @@ def _save_all_findings_json(result, out_dir: Path, timestamp: str, quiet: bool) 
         findings_data.append({
             "id": f.id,
             "baseline_state": f.metadata.get("baseline_state"),
+            "exception": f.metadata.get("exception"),
+            "actionable": f.is_actionable(),
             "title": f.title,
             "scanner": f.source_scanner,
             "rule": f.source_rule,

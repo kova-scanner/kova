@@ -1,0 +1,12 @@
+agents:
+  research:
+    trust_domain: staff
+    tools: [read]
+    delegates: [writer]
+    require_approval: false
+  writer:
+    trust_domain: partner
+    tools: [read, write_file]
+    memory:
+      persistent: true
+      encrypted: false

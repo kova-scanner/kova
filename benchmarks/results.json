@@ -1,0 +1,35 @@
+{
+  "runs": 5,
+  "public_examples": {
+    "artifacts": 11,
+    "findings": 0,
+    "median_ms": 8.1,
+    "max_ms": 9.25
+  },
+  "repository": {
+    "artifacts": 80,
+    "findings": 0,
+    "median_ms": 1552.31,
+    "max_ms": 1791.7
+  },
+  "synthetic_100": {
+    "artifacts": 100,
+    "findings": 20,
+    "median_ms": 18.51,
+    "max_ms": 20.35,
+    "false_positives": 0,
+    "false_negatives": 0,
+    "true_positives": 20,
+    "true_negatives": 80
+  },
+  "synthetic_1000": {
+    "artifacts": 1000,
+    "findings": 200,
+    "median_ms": 189.04,
+    "max_ms": 205.17,
+    "false_positives": 0,
+    "false_negatives": 0,
+    "true_positives": 200,
+    "true_negatives": 800
+  }
+}

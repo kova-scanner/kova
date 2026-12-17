@@ -15,19 +15,22 @@ class HtmlReportFormatter(OutputPlugin):
 
         rows = []
         for f in sorted(actionable, key=lambda x: x.effective_severity.numeric(), reverse=True):
-            comp = ""
+            comp = ", ".join([f.metadata.get("control",""),*f.owasp,*f.metadata.get("atlas",[])]).strip(", ")
+            rule=html_mod.escape(f.source_rule)
+            links="<br>".join(html_mod.escape(f"{e['file']}:{e['line']} · {e['name']}") for e in f.metadata.get("related",[]))
+            note=html_mod.escape(f.metadata.get("remediation",f.description)[:350])
             if f.policy and f.policy.compliance:
                 comp = ", ".join(f.policy.compliance[:3])
                 if len(f.policy.compliance) > 3:
                     comp += f" (+{len(f.policy.compliance) - 3})"
             rows.append(f"""<tr data-severity="{f.effective_severity.value}">
                 <td><span class="sev sev-{f.effective_severity.value}">{f.effective_severity.value.upper()}</span></td>
-                <td>{html_mod.escape(f.title[:80])}</td>
+                <td><code>{rule}</code><br>{html_mod.escape(f.title[:120])}<details><summary>Remediation and evidence</summary>{note}<br>{links}</details></td>
                 <td><code>{html_mod.escape(f.location.file)}:{f.location.start_line}</code></td>
-                <td>{f.source_scanner}</td>
-                <td>{f.type}</td>
+                <td>{html_mod.escape(f.source_scanner)}</td>
+                <td>{f.metadata.get("priority_score","—")}</td>
                 <td class="comp">{html_mod.escape(comp)}</td>
-                <td>{"✅" if f.fix and f.fix.available else "❌"}</td>
+                <td>{html_mod.escape(f.metadata.get("baseline_state","—"))}</td>
             </tr>""")
 
         # Compliance dashboard HTML
@@ -80,7 +83,8 @@ input{{width:100%;padding:8px 12px;background:#0d1117;border:1px solid #30363d;b
 .comp-controls{{display:flex;flex-direction:column;gap:4px}}
 .ctrl-row{{display:flex;gap:8px;font-size:.75rem;align-items:center}}.ctrl-id{{color:#58a6ff;min-width:60px;font-weight:600}}.ctrl-title{{color:#8b949e;flex:1}}.ctrl-count{{color:#8b949e}}
 </style></head><body>
-<h1>🔒 Kova Scan Report</h1>
+<h1>Kova Scan Report</h1>
+<p>{"Incomplete scan · review errors" if metadata.execution_errors else "Scan completed"} · {sum(1 for f in findings if f.metadata.get("exception"))} active exceptions</p>
 <p class="meta">Target: {html_mod.escape(metadata.target_path)} | Languages: {', '.join(metadata.languages_detected)} | Duration: {metadata.duration_ms}ms</p>
 <div class="summary">
 <div class="stat"><div class="stat-num">{len(actionable)}</div><div class="stat-label">Findings</div></div>
@@ -91,9 +95,11 @@ input{{width:100%;padding:8px 12px;background:#0d1117;border:1px solid #30363d;b
 <div class="stat"><div class="stat-num">{sum(1 for f in actionable if f.fix and f.fix.available)}</div><div class="stat-label">Fixes</div></div>
 </div>
 {comp_html}
+<h2>Evidence links</h2>
+<ul>{"".join("<li>"+html_mod.escape(e["from"])+" → "+html_mod.escape(e["to"])+" · "+html_mod.escape(e["rule"])+"</li>" for e in options.depth_analysis.get("evidence_edges",[])) or "<li>No linked findings</li>"}</ul>
 <h2>Findings</h2>
 <input type="text" id="search" placeholder="Filter findings..." oninput="filter()">
-<table><thead><tr><th>Severity</th><th>Title</th><th>Location</th><th>Scanner</th><th>CWE</th><th>Compliance</th><th>Fix</th></tr></thead>
+<table><thead><tr><th>Severity</th><th>Title</th><th>Location</th><th>Scanner</th><th>Priority</th><th>Controls and risk tags</th><th>Baseline</th></tr></thead>
 <tbody id="tbody">{''.join(rows)}</tbody></table>
 <script>function filter(){{const q=document.getElementById('search').value.toLowerCase();document.querySelectorAll('#tbody tr').forEach(r=>r.style.display=r.textContent.toLowerCase().includes(q)?'':'none')}}</script>
 </body></html>"""

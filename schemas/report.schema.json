@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Kova scan results",
+  "type": "object",
+  "required": ["metadata","summary","findings","compliance","depth_analysis"],
+  "properties": {
+    "metadata":{"type":"object","required":["tool_name","tool_version","execution_errors","total_files_scanned"],"properties":{"tool_name":{"const":"kova"},"execution_errors":{"type":"array","items":{"type":"string"}},"total_files_scanned":{"type":"integer","minimum":0}}},
+    "summary":{"type":"object","required":["total","actionable","by_severity"],"properties":{"total":{"type":"integer","minimum":0},"actionable":{"type":"integer","minimum":0},"by_severity":{"type":"object"}}},
+    "compliance":{"type":"object"},
+    "depth_analysis":{"type":"object"},
+    "findings":{"type":"array","items":{
+      "type":"object","required":["id","source_rule","source_scanner","effective_severity","location","title","metadata"],
+      "properties":{
+        "id":{"type":"string","pattern":"^[a-f0-9]{16}$"},
+        "source_rule":{"type":"string"},
+        "effective_severity":{"enum":["critical","high","medium","low","info","unknown"]},
+        "location":{"type":"object","required":["file","start_line","end_line"],"properties":{"file":{"type":"string"},"start_line":{"type":"integer","minimum":0},"end_line":{"type":"integer","minimum":0}}},
+        "metadata":{"type":"object","properties":{"priority_score":{"type":"integer","minimum":0,"maximum":100},"baseline_state":{"enum":["new","unchanged"]}}}
+      }
+    }}
+  }
+}

@@ -1,0 +1,17 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: demo-inference
+spec:
+  replicas: 0
+  selector:
+    matchLabels: {app: demo}
+  template:
+    metadata:
+      labels: {app: demo}
+    spec:
+      containers:
+        - name: model
+          image: example.invalid/model:latest
+          securityContext:
+            runAsUser: 0

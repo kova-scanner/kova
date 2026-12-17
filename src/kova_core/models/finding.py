@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Any, Optional
 
@@ -207,7 +207,7 @@ class Finding(BaseModel):
     # Identity
     source_scanner: str
     source_rule: str = ""
-    first_seen: datetime = Field(default_factory=datetime.utcnow)
+    first_seen: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     # Classification
     type: str = ""  # CWE ID e.g. "CWE-89"
@@ -298,10 +298,10 @@ class ScanMetadata(BaseModel):
     """Results metadata for reports."""
 
     tool_name: str = "kova"
-    tool_version: str = "0.4.0"
+    tool_version: str = "1.0.0rc1"
     baseline: dict[str, int] = Field(default_factory=dict)
     execution_errors: list[str] = Field(default_factory=list)
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
     duration_ms: int = 0
     target_path: str = ""
     languages_detected: list[str] = Field(default_factory=list)

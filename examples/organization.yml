@@ -1,0 +1,10 @@
+rules:
+  - id: ORG-IMAGE
+    target: kubernetes
+    field: spec.template.spec.containers.image
+    equals: "example.invalid/model:latest"
+    title: Unapproved model image
+    remediation: Use the approved registry and a reviewed digest.
+    control: CM-8
+    severity: high
+exceptions: []

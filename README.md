@@ -1,6 +1,8 @@
-# Kova 0.4.0
+# Kova 1.0.0rc1
 
-Kova checks AI and cloud configuration files locally. The default scan runs 30 built-in rules without launching external scanners, calling cloud APIs, or requesting model inference.
+Kova checks AI and cloud configuration files locally. The default scan runs 124 built-in rules without launching external scanners, calling cloud APIs, or requesting model inference.
+
+Start with the [release candidate guide](docs/release-candidate.md), [rule catalog](docs/rule-catalog.md) and [benchmark scope](benchmarks/README.md). This branch is a release candidate.
 
 ## Quick start
 
@@ -10,11 +12,11 @@ Install Python 3.11+ and run the following from the repository.
 python -m pip install -e '.[dev]'
 kova rules list
 kova explain KOVA-MCP-001
-kova scan ./project --offline --format table,json,sarif --fail-on high
+kova scan examples/ai-stack --offline --format table,json,sarif,html,graph,review --fail-on high
 python -m pytest -q
 ```
 
-Exit 0 means no actionable findings at the threshold in supported inputs. Exit 1 indicates blocking findings. Exit 2 indicates an execution or configuration problem, including malformed artifacts or no supported files in native mode. Check the report's execution errors before using partial results.
+The demo intentionally returns exit 1. Exit 0 means no actionable findings at the threshold in supported inputs. Exit 1 indicates blocking findings. Exit 2 indicates an execution or configuration problem, including malformed artifacts or no supported files in native mode. Check the report's execution errors before using partial results.
 
 | Input | Supported fields and checks |
 | --- | --- |
@@ -24,6 +26,10 @@ Exit 0 means no actionable findings at the threshold in supported inputs. Exit 1
 | Terraform .tf | SageMaker notebook direct internet and root settings, Vertex AI index public endpoint, Workbench public IP setting, Azure OpenAI or AIServices public networking and local authentication |
 | JavaScript and TypeScript | OpenAI and Anthropic credentials and browser settings, OpenAI Agents tracing, AI SDK telemetry, and MCP transport configuration |
 | Python .py | Literal unsafe execution opt-ins for CrewAI Agent and LangChain CSV or pandas agents, sensitive tracing in OpenAI Agents SDK RunConfig |
+| Go and Java | SDK literal keys and remote HTTP base URLs |
+| Kubernetes YAML and JSON | Pod security, host access, capability grants and mutable image references |
+| Agent declarations | Delegation, trust domains, approvals, memory isolation and retrieval boundaries |
+| Python AI integrations | MCP tools, credential flows, LangGraph, AutoGen, model supply chain and vector stores |
 | Terraform IAM | AdministratorAccess role attachments, simple unconditional wildcard IAM policies, GCP project Owner service account grants, Azure subscription Owner assignments |
 | CloudFormation JSON or YAML | IAM roles and policies with literal AdministratorAccess or unrestricted Allow statements |
 | Bicep | Azure AI accounts with public networking or enabled local keys, subscription Owner assignments with literal role IDs |
@@ -60,15 +66,17 @@ JSON and SARIF keep all findings and mark new and unchanged entries. The CLI app
 
 ## Cross-file evidence
 
-Kova groups Terraform files by directory. Each linked finding includes related declarations in JSON metadata and SARIF relatedLocations. A broad grant also appears as its own finding. Do not count a linked finding as an additional grant.
+Kova groups Terraform files by module instance. Each linked finding includes related declarations in JSON metadata and SARIF relatedLocations. A broad grant also appears as its own finding. Do not count a linked finding as an additional grant.
 
 - COR-001 matches a Python Lambda handler, a declared IAM role and an AdministratorAccess attachment referring to that role's name or ID.
 - COR-002 matches a first-generation Google Cloud Function entry point in main.py and a project Owner grant to the same service account.
 - COR-003 matches an Azure OpenAI or AIServices account with system-assigned identity and a subscription Owner assignment referencing its principal ID.
 
-For AWS and GCP the Python module must be under the Terraform directory. Kova looks for a recognized agent constructor in the handler or a module-level agent referenced by it. The package actually deployed may differ. This is an AST heuristic that supports top-level imports and aliases. It does not follow helper calls, resolve rebindings, evaluate dynamic arguments or prove runtime reachability. Azure matching uses the AI account itself and does not infer application code.
+For COR-001 and COR-002 the Python module must be under the Terraform directory. Kova looks for a recognized agent constructor in the handler or a module-level agent referenced by it. The package actually deployed may differ. This is an AST heuristic that supports top-level imports and aliases. It does not follow helper calls, resolve rebindings, evaluate dynamic arguments or prove runtime reachability. Azure matching uses the AI account itself and does not infer application code.
 
-CloudFormation intrinsic tags are opaque. Terraform checks cover literal values and selected direct references. Bicep checks cover direct resource declarations. Loops, nested modules, conditions, policy boundaries and organization controls require manual review. A clean result only covers supported patterns.
+CloudFormation intrinsic tags are opaque. Terraform checks cover literal values and selected direct references. Bicep checks cover direct resource declarations. Loops, unresolved module outputs, conditions, policy boundaries and organization controls require manual review. A clean result only covers supported patterns.
+
+For COR-004 through COR-007 and the limits of cross-cloud matching, see [identity correlation](docs/release-candidate.md#what-each-analysis-can-establish).
 
 ## Framework references
 
@@ -76,7 +84,7 @@ Use `kova explain COR-001` for remediation and mapping details. Selected finding
 
 Reports include the artifact path, approximate declaration line, resource identifier, severity and remediation. JSON metadata includes suggested NIST SP 800-53 Rev. 5 references. Confidence is a rule heuristic. A finding indicates an explicit setting and does not establish effective access or compliance.
 
-Unsupported fields and dynamically computed values are not evaluated. Kova does not execute skill bodies, resolve Terraform modules, inspect deployed resources, or calculate effective IAM permissions. Files above 2 MB and symlinked artifacts produce errors. The native scanner skips symlinked directories and excluded directory names. Use full scans. Changed-only scanning is unavailable.
+Unsupported fields and dynamically computed values are not evaluated. Kova does not execute skill bodies, download remote modules, inspect deployed resources, or calculate effective IAM permissions. Files above 2 MB and symlinked artifacts produce errors. The native scanner skips symlinked directories and excluded directory names. Use full scans. Changed-only scanning is unavailable.
 
 ## Migrating from 0.1
 

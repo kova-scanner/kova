@@ -35,6 +35,9 @@ inputs:
     description: 'Path to .kova.toml config file'
     default: ''
 
+  policy:
+    description: 'Path to a trusted Kova organization policy'
+    default: ''
   baseline:
     description: 'Optional trusted native baseline file for new findings only'
     default: ''
@@ -73,6 +76,7 @@ runs:
         FORMATS: ${{ inputs.format }}
         THRESHOLD: ${{ inputs.severity-threshold }}
         OFFLINE: ${{ inputs.offline }}
+        POLICY: ${{ inputs.policy }}
         BASELINE: ${{ inputs.baseline }}
         EXTERNAL: ${{ inputs.external-scanners }}
         PROVIDER: ${{ inputs.provider }}
@@ -82,7 +86,8 @@ runs:
         CHANGED: ${{ inputs.changed-only }}
       run: |
         out=$(mktemp -d "$RUNNER_TEMP/kova.XXXXXXXX")
-        args=(--format "$FORMATS,json" --severity "$THRESHOLD" --output "$out")
+        args=(--format "$FORMATS,json,review" --severity "$THRESHOLD" --output "$out")
+        if [[ -n "$POLICY" ]]; then args+=(--policy "$POLICY"); fi
         if [[ -n "$BASELINE" ]]; then args+=(--baseline "$BASELINE"); fi
         if [[ "$EXTERNAL" == true ]]; then args+=(--external-scanners); fi
         if [[ "$OFFLINE" == true ]]; then args+=(--offline); fi
@@ -101,6 +106,11 @@ runs:
             jq -r '"new-findings-count=\(.metadata.baseline.new // .summary.actionable)", "findings-count=\(.summary.actionable)", "critical-count=\(.summary.by_severity.critical // 0)"' "$file" >> "$GITHUB_OUTPUT"
           fi
         done
+        if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+          for file in "$out"/*.review.md; do
+            if [[ -f "$file" ]]; then cat "$file" >> "$GITHUB_STEP_SUMMARY"; fi
+          done
+        fi
         exit "$status"
     - name: Upload SARIF
       if: always() && steps.scan.outputs.sarif-file != '' && inputs.offline != 'true'

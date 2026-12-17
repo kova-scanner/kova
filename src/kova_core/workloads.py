@@ -147,6 +147,8 @@ def python_facts(text, file):
                 and args.get("allow_dangerous_code") is True
             ):
                 hits.append(("PY-002", at))
+        elif root in {"autogen","ag2","autogen_agentchat","langgraph"} and leaf in {"AssistantAgent","ConversableAgent","StateGraph","create_react_agent"}:
+            agents[node]=at
         elif name in {"agents.Agent", "agents.agent.Agent"}:
             agents[node] = at
         elif (
@@ -420,6 +422,14 @@ def correlate(resources, modules):
 
 
 def owasp_tags(rule):
+    if rule in {"AGT-004","AGT-006","AGT-011","AGT-012","COR-004","COR-005","COR-006","COR-007"}:
+        return ["ASI03:2026","LLM06:2025"]
+    if rule in {"PY-014","PY-015","AGT-009"}:
+        return ["ASI02:2026","LLM06:2025"]
+    if rule in {"PY-016","PY-017","AGT-007","AGT-014"}:
+        return ["LLM02:2025"]
+    if rule in {"PY-009","PY-010","K8S-021","MCP-002"}:
+        return ["LLM03:2025"]
     if rule == "MCP-001":
         return ["MCP01:2025"]
     if rule in {"MCP-004", "MCP-006"}:

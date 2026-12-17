@@ -1,0 +1,57 @@
+[
+  {
+    "path": "examples/basic/hello_world.py",
+    "repo": "openai/openai-agents-python",
+    "blob": "169290d6f59af88e3e52aab09bce7341ae3d832c"
+  },
+  {
+    "path": "examples/basic/hello-world.ts",
+    "repo": "openai/openai-agents-js",
+    "blob": "00eca8504e7d41c1060ddf354ee5f79ea4380b3d"
+  },
+  {
+    "path": "examples/basic/stream_text.py",
+    "repo": "openai/openai-agents-python",
+    "blob": "a73c1feeb105b889a8235c250cd4553883cec48a"
+  },
+  {
+    "path": "examples/basic/tools.py",
+    "repo": "openai/openai-agents-python",
+    "blob": "3a465bb7057d69a37fa7e64ff22ae5036d71bce0"
+  },
+  {
+    "path": "examples/basic/tools.ts",
+    "repo": "openai/openai-agents-js",
+    "blob": "5f111940812ca561d6e40727adfff7e74eb7254f"
+  },
+  {
+    "path": "examples/basic/stream-text.ts",
+    "repo": "openai/openai-agents-js",
+    "blob": "e8af3d24d1c36fc69764dd4e6a6be08f93d4fa86"
+  },
+  {
+    "path": "examples/basic/stream_items.py",
+    "repo": "openai/openai-agents-python",
+    "blob": "0d7e4a43c140a9077f625c70b15b1c5dc7a53e5d"
+  },
+  {
+    "path": "examples/basic/stream_function_call_args.py",
+    "repo": "openai/openai-agents-python",
+    "blob": "a59c86fea4269bc00c1e1af7aac7d5c9a2f76d90"
+  },
+  {
+    "path": "examples/responses/main.go",
+    "repo": "openai/openai-go",
+    "blob": "66a05ae9ba0dbf426af5bbd0c5b65c3e7ee27ad6"
+  },
+  {
+    "path": "openai-java-example/src/main/java/com/openai/example/ResponsesExample.java",
+    "repo": "openai/openai-java",
+    "blob": "3b51b8130bbd71adbee556674dd9b929cb2e4c0d"
+  },
+  {
+    "path": "openai-java-example/src/main/java/com/openai/example/CompletionsExample.java",
+    "repo": "openai/openai-java",
+    "blob": "a98340491f2ff5bd6e4bf6bcadf2781794481dc8"
+  }
+]

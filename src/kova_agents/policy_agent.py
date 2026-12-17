@@ -9,7 +9,7 @@ Also maps findings to compliance framework violations
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from kova_agents.base_agent import BaseAgent
 from kova_core.compliance.mapper import ComplianceMapper
@@ -56,7 +56,7 @@ class PolicyAgent(BaseAgent):
                 rule = "below_threshold"
 
             sla_days = policy.sla_days.get(severity.value, 90)
-            sla_deadline = datetime.utcnow() + timedelta(days=sla_days)
+            sla_deadline = datetime.now(UTC) + timedelta(days=sla_days)
 
             # Map to compliance violations
             compliance_refs = compliance_mapper.get_finding_compliance_strings(finding)
